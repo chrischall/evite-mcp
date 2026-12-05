@@ -187,7 +187,7 @@ describe('evite_list_events view: brief', () => {
   });
 
   it('keeps the explicit status and the [upcoming, past] default on other rungs', async () => {
-    const listEvents = vi.fn(async () => eventsList);
+    const listEvents = vi.fn(async (_params: Record<string, unknown>) => eventsList);
     const h = await briefHarness(listEvents);
     await h.callTool('evite_list_events', { view: 'brief', status: ['past'], numResults: 5 });
     await h.callTool('evite_list_events', {});

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONFIRM_FLOW_SENTENCE } from '@chrischall/mcp-utils';
-import { createTestHarness, parseToolResult, type TestHarnessOptions } from '@chrischall/mcp-utils/test';
+import { createTestHarness, parseToolResult, textOf, type TestHarnessOptions } from '@chrischall/mcp-utils/test';
 import type { EviteClient } from '../src/client.js';
 import { registerWriteTools } from '../src/tools/writes.js';
 import { PNG, uploadKey, useFakeBlobStore } from './_blob.js';
@@ -776,7 +776,7 @@ describe('evite_update_event', () => {
     const h = await harnessFor(client);
     const res = await h.callTool('evite_update_event', { event_id: 'EVENTID0' });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text as string).toMatch(/at least one field/);
+    expect(textOf(res)).toMatch(/at least one field/);
     expect(client.updateEvent).not.toHaveBeenCalled();
     await h.close();
   });

@@ -9,6 +9,7 @@ import {
   withFreshCsrf,
 } from '../src/client.js';
 import { EdgeBlockedError, McpToolError, SessionNotAuthenticatedError } from '@chrischall/mcp-utils';
+import type { ResolvedSession } from '../src/auth.js';
 
 /**
  * Stub `fetch` with a queue of responses. Returns the spy.
@@ -35,7 +36,7 @@ const fakeSession = {
 /** The bytes + name the upload tool hands the client once it has resolved the file. */
 const fromFile = (path: string) => ({ bytes: new Uint8Array(readFileSync(path)), fileName: basename(path) });
 
-const newClient = (session = fakeSession) =>
+const newClient = (session: ResolvedSession = fakeSession) =>
   new EviteClient({ resolveSession: async () => session });
 
 /** Read back the parsed JSON body of the Nth fetch call. */

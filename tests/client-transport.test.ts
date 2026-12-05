@@ -28,13 +28,13 @@ afterEach(() => vi.restoreAllMocks());
 describe('EviteClient transport', () => {
   it('reads carry a deadline signal', async () => {
     const spy = queue({ events: [] });
-    await newClient().listEvents({});
+    await newClient().listEvents({ filterBy: 'all', status: ['upcoming'] });
     expect(signalOf(spy, 0)).toBeInstanceOf(AbortSignal);
   });
 
   it('a read whose connection drops stays a plain error (safe to retry)', async () => {
     queue();
-    const err = await newClient().listEvents({}).catch((e) => e);
+    const err = await newClient().listEvents({ filterBy: 'all', status: ['upcoming'] }).catch((e) => e);
     expect(err).not.toBeInstanceOf(WriteOutcomeUnknownError);
     expect(String(err)).toMatch(/Could not reach Evite at www\.evite\.com/);
   });
@@ -43,9 +43,9 @@ describe('EviteClient transport', () => {
     const spy = queue();
     const err = await newClient()
       .broadcast('E1', { message: 'hi', groups: ['yes'] })
-      .catch((e) => e);
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(WriteOutcomeUnknownError);
-    expect(err.hint).toMatch(/evite_list_messages/);
+    expect((err as WriteOutcomeUnknownError).hint).toMatch(/evite_list_messages/);
     expect(signalOf(spy, 0)).toBeInstanceOf(AbortSignal);
   });
 

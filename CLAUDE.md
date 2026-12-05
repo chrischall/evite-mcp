@@ -55,11 +55,11 @@ src/
     messages.ts     registerMessageTools — list_messages.
     writes.ts       registerWriteTools — the 13 confirmed write tools.
     uploads.ts      registerUploadTools — evite_upload_slots (read-only).
-    hints.ts        familyMeta() — the `_meta.mint` context-group hint every
-                    tool but the healthcheck carries (group `family`).
+    hints.ts        familyMeta = mintMeta('family') — the `_meta.mint` hint every
+                    tool but the healthcheck carries.
 ```
 
-Context groups: `evite_list_events` is the one canonical read (`whats-on`); its `view: "brief"` answers one line per event inside the untrusted-data envelope (`src/view.ts` `briefResponse`), upcoming only and 25 per page unless the caller says otherwise. `tests/mint-hints.test.ts` holds the intent table every tool must match.
+Context groups: `evite_list_events` is the one canonical read (`whats-on`); its `view: "brief"` answers one line per event inside the untrusted-data envelope (mcp-utils' `briefLine` / `briefResult` through `src/view.ts`'s `listEventsView` kit; the date slot is the start's calendar date in the user's zone), upcoming only and 25 per page unless the caller says otherwise. `tests/mint-hints.test.ts` holds the intent table every tool must match.
 
 Wiring: `index.ts` passes the `registerXxxTools` functions to `runMcp({ tools: [...] })`; each registers its tools against the shared `EviteClient`.
 
@@ -103,7 +103,7 @@ All endpoints are live-verified (probe 2026-06-01/02) — see `docs/EVITE-API.md
 - **TDD.** Write the failing test first; tests mock the session resolver / `@fetchproxy/bootstrap` at the module boundary and never hit the network. `EviteClient` and `loginWithPassword` accept injectable deps for this.
 - **Confirmation.** Every write tool takes `confirmToken` (`confirmTokenParam`) and calls mcp-utils' shared `confirmWrite(ctx, { tool, action, message, account: undefined, target, payload, willSend, preview?: { caveat }, confirmToken })` before touching the client; `if (gate) return gate;`. A client with elicitation gets a real prompt. Otherwise the first call makes **no write** — at most a read-only GET to build an exact preview (`evite_update_guest` fetches the draft guest list via `client.buildGuestUpdate` to merge the stored invite method/phone) — and returns `status: "confirmation-required"`, a preview (`willSend` + any `caveat`) and a `confirmToken`; only a repeat call with that token reaches `client.write(...)`. The token (and, on a client with elicitation, the acceptance) binds the tool, the target and a hash of `payload` — exactly what the client method receives — plus the displayed preview, so build the payload fresh on every call (upload_photo re-reads the file or blob and binds its sha256) and a change between the phases is refused as `DRAFT_CHANGED`. Tokens are single-use (`TOKEN_REUSED`) and expire (`MCP_CONFIRM_TTL_SECONDS`). `MCP_CONFIRM_MODE=refuse` turns the token fallback off. `write()` is the *only* thing that mutates Evite.
 - **stderr-only stdio.** Never `console.log` to stdout — it corrupts the MCP stdio framing. `runMcp` owns the transport; tool output goes through `minifiedResult()` (see the result-shape bullet below).
-- **100% coverage.** `vitest.config.ts` enforces **100% lines/functions/branches/statements** on `src/**` (excluding `src/index.ts`). `npm run test:coverage` fails CI on any gap. Use `/* v8 ignore */` only for genuinely unreachable defensive branches.
+- **100% coverage.** `vitest.config.ts` (`defineFleetConfig({ coverage100: true })`) enforces **100% lines/functions/branches/statements** on `src/**` (excluding `src/index.ts`). `npm run test:coverage` fails CI on any gap. Use `/* v8 ignore */` only for genuinely unreachable defensive branches.
 - All tools are `evite_*`-prefixed; results go through `minifiedResult()` — read tools via `viewResponse()` (`src/view.ts`), which picks the rung and then calls it; write tools and the healthcheck call it directly. There is no `textResult()` here.
 - **A handler receives arguments the SDK has already validated — do not re-parse them.** Under SDK v2 `registerTool`'s `inputSchema` wants a Zod **object schema** where v1 took a `ZodRawShape`. The raw-shape form is not gone — it survives as a `@deprecated` overload that still compiles and is auto-wrapped with `z.object()` — so this repo wraps every declaration explicitly and that overload is never selected. All 19 are Zod object schemas: the six read tools inline, `inputSchema: z.object({ ...someArgs.shape, view: viewArg() })`, and the thirteen write tools through a named `z.object` const (`rsvpArgs`, `sendMessageArgs`, `eventIdArgs`, …), which carry no `view` at all. The SDK validates against it, rejects out-of-enum values, and applies every `.default()` before the handler runs. Handlers here used to be written `async (raw) => { const args = someArgs.parse(raw); … }`, which re-did that work against a schema that did NOT contain `view` — so the key was silently stripped and the handler had to reach back for it with a cast, `(raw as { view?: string }).view`. Write `async (args) => …` and read `args.view`.
 - **Which makes forwarding a deliberate act, so name the fields you send.** That redundant re-parse was accidentally load-bearing: it made a `view` leak structurally impossible, because `view` was gone from `args` before any request could be built. Without it, an `async (args)` handler that ever spreads `args` into a client call would put `view=compact` on the wire — `view` is ours and means nothing to Evite. Every read handler names its fields explicitly, and `tests/tools.test.ts` (`view never reaches Evite`) drives all six read tools on all three rungs and asserts the string never appears in a forwarded call.
@@ -125,14 +125,7 @@ All endpoints are live-verified (probe 2026-06-01/02) — see `docs/EVITE-API.md
 
 ## Versioning
 
-**Mechanism: release-please** (`.github/workflows/release-please.yml`, config in `release-please-config.json` + manifest in `.release-please-manifest.json`). On push to `main` it scans Conventional-Commit messages and opens/updates a release PR that bumps every registered version file and `CHANGELOG.md`. Merging that PR creates the `v<VERSION>` tag + GitHub Release and runs the `publish` job (npm + MCP Registry + ClawHub + `.skill`/`.mcpb` artifacts). Uses `RELEASE_PAT` so the release PR triggers downstream workflows.
-
-**Don't bump versions manually** — release-please owns them. The synced version files (`extra-files`):
-
-- `package.json` (`version`) — the source of truth.
-- `src/index.ts` and `src/auth.ts` — the `// x-release-please-version` annotations (`runMcp` version + `SERVER_VERSION`). `tests/version-sync.test.ts` asserts these match `package.json`.
-- `manifest.json`, `server.json` (`$.version` + `$.packages[*].version`).
-- `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` (`$.plugins[*].version` + `$.metadata.version`).
+release-please owns every version; the version-carrying files and the "don't hand-bump" rule are in [`workflows/docs/fleet-conventions.md`](https://github.com/chrischall/workflows/blob/main/docs/fleet-conventions.md#dont-hand-bump-versions-or-tags). This repo's plain-text version markers are `src/index.ts` and `src/auth.ts` (`// x-release-please-version`), checked by `tests/version-sync.test.ts` and `tests/package-hygiene.test.ts` (`checkReleaseFiles`).
 
 <!-- pr-workflow:v3 -->
 ## Pull requests & release notes
@@ -153,5 +146,4 @@ write-verification, transport archetypes, testing traps) live in
 - **Don't bypass the confirmation.** A write must never reach `client.write(...)` before `confirmWrite(...)` has returned `undefined`. New write tools follow the `confirmWrite` pattern, with a payload that is exactly what the client call receives.
 - **Don't `console.log` to stdout** — it breaks MCP stdio framing.
 - **Don't paste real cookies/credentials into tests.** Mock the resolver / `@fetchproxy/bootstrap` at the module boundary.
-- **Don't bump version files by hand** — release-please owns them.
 - **Don't break the "no env vars set" startup path.** The server must list tools cleanly with no session configured; auth errors are deferred to call time.

@@ -42,6 +42,7 @@ Anywhere else, add it to `.mcp.json` in your project (or `~/.claude.json`):
 | `EVITE_UPLOAD_DIR` | no | Optional. The directory evite_upload_photo may read image files from (several may be separated by the path delimiter, `:` on macOS/Linux; `~` allowed). A path outside it, or a hidden file, is refused before anything is read. Unset = ~/Downloads/evite-mcp. |
 | `EVITE_DISABLE_FETCHPROXY` | no | Set to true to disable the fetchproxy browser bridge. With the bridge disabled you MUST provide EVITE_EMAIL/EVITE_PASSWORD or EVITE_SESSION_COOKIE. Defaults to false. |
 | `EVITE_SESSION_CACHE` | no | Set to false to disable the on-disk session cache and re-authenticate on every process start. Defaults to enabled. |
+| `EVITE_SESSION_FILE` | no | Absolute path for the session cache file. Defaults to $MCP_DATA_DIR/.evite-mcp/session.json. |
 | `FETCHPROXY_WS_PORT` | no | Localhost port of the fetchproxy concentrator the ContextMint Bridge extension connects to (default 37149). Every MCP on one machine shares it, so move it for all of them or not at all. |
 | `FETCHPROXY_WS_HOST` | no | Bind interface for the fetchproxy concentrator, a literal IP only (default 127.0.0.1). Keep on loopback; it exists for hosted deployments that run each MCP in its own network namespace. |
 | `FETCHPROXY_IDENTITY_DIR` | no | Absolute path where the fetchproxy long-term identity keypair is stored (default ~/.fetchproxy/identity/). |

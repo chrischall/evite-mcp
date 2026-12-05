@@ -1,145 +1,68 @@
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { McpServer } from '@modelcontextprotocol/server';
-import { createTestHarness } from '@chrischall/mcp-utils/test';
+import { createTestHarness, expectMintHintContract, mintHintReport, type ListedTool } from '@chrischall/mcp-utils/test';
 import type { EviteClient } from '../src/client.js';
-import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
 import { registerEventTools, eventBriefLine as briefLine } from '../src/tools/events.js';
-import { registerGuestTools } from '../src/tools/guests.js';
-import { registerMessageTools } from '../src/tools/messages.js';
-import { registerWriteTools } from '../src/tools/writes.js';
-import { registerUploadTools } from '../src/tools/uploads.js';
+import { servedTools } from './_tools.js';
 
 /**
- * Context-group hints (`_meta.mint`, mcp-host spec 2026-11-03 D4): read off the
- * config each registrar hands `registerTool` (where the hints are authored) and,
- * separately, off `tools/list` (what a host sees).
+ * Context-group hints (`_meta.mint`, mcp-host spec 2026-11-03 D4), read off
+ * the served `tools/list`. mcp-utils' `mintHintReport` checks the host
+ * contract (shape, one domain, canonical rules, a hint on every tool but the
+ * healthcheck); the intent table below is this server's decision.
  */
-const REGISTRARS = [registerEventTools, registerGuestTools, registerMessageTools, registerWriteTools, registerUploadTools];
-
-const DOMAINS = ['school', 'home', 'work', 'family', 'health', 'money', 'travel', 'food'];
-const INTENTS = ['whats-new', 'whats-due', 'whats-on', 'lookup', 'turn-on-off', 'send', 'change', 'other'];
-const KEYS = ['domain', 'intent', 'canonical', 'subject', 'when', 'aliases'];
-
-type Config = {
-  _meta?: Record<string, unknown>;
-  inputSchema?: { shape: Record<string, unknown> };
-  annotations?: Record<string, unknown>;
-};
-
-function registeredConfigs(): Map<string, Config> {
-  const server = new McpServer({ name: 'test', version: '0.0.0' });
-  const configs = new Map<string, Config>();
-  vi.spyOn(server, 'registerTool').mockImplementation((name: string, config: unknown) => {
-    configs.set(name, config as Config);
-    return undefined as never;
-  });
-  const client = {} as EviteClient;
-  for (const register of REGISTRARS) register(server, client);
-  return configs;
-}
-
-const mintOf = (c: Config | undefined) => c?._meta?.mint as Record<string, unknown>;
-
-afterEach(() => vi.restoreAllMocks());
+let tools: ListedTool[];
+beforeAll(async () => {
+  tools = await servedTools();
+});
 
 /** The intent every tool declares — this table is the assertion. */
-const EXPECTED_INTENT: Record<string, string> = {
-  evite_list_events: 'whats-on',
-  evite_get_event: 'lookup',
-  evite_list_templates: 'lookup',
-  evite_list_guests: 'lookup',
-  evite_rsvp_summary: 'lookup',
-  evite_list_messages: 'lookup',
-  evite_rsvp: 'change',
-  evite_send_message: 'send',
-  evite_broadcast: 'send',
-  evite_upload_photo: 'change',
-  evite_create_event: 'change',
-  evite_update_event: 'change',
-  evite_add_guest: 'change',
-  evite_update_guest: 'change',
-  evite_remove_guest: 'change',
-  evite_send: 'send',
-  evite_cancel_event: 'change',
-  evite_reinstate_event: 'change',
-  evite_duplicate_event: 'change',
-  evite_upload_slots: 'other',
+const EXPECTED_BY_INTENT: Record<string, string[]> = {
+  'whats-on': ['evite_list_events'],
+  lookup: ['evite_get_event', 'evite_list_guests', 'evite_list_messages', 'evite_list_templates', 'evite_rsvp_summary'],
+  send: ['evite_broadcast', 'evite_send', 'evite_send_message'],
+  change: [
+    'evite_add_guest',
+    'evite_cancel_event',
+    'evite_create_event',
+    'evite_duplicate_event',
+    'evite_reinstate_event',
+    'evite_remove_guest',
+    'evite_rsvp',
+    'evite_update_event',
+    'evite_update_guest',
+    'evite_upload_photo',
+  ],
+  other: ['evite_upload_slots'],
 };
 
-describe('_meta.mint on every registered tool', () => {
-  it('names every tool registerTool was handed, so a new tool cannot skip the decision', () => {
-    expect([...registeredConfigs().keys()].sort()).toEqual(Object.keys(EXPECTED_INTENT).sort());
+const sorted = (byIntent: Record<string, string[]>) =>
+  Object.fromEntries(Object.entries(byIntent).map(([k, v]) => [k, [...v].sort()]));
+
+const mintOf = (name: string) => tools.find((t) => t.name === name)?._meta?.mint as Record<string, unknown>;
+
+describe('_meta.mint on tools/list', () => {
+  it('meets the host contract: domain family on every tool but the healthcheck', () => {
+    expectMintHintContract(tools, { prefix: 'evite', domain: 'family' });
+    expect(mintOf('evite_healthcheck')).toBeUndefined();
   });
 
-  it.each(Object.entries(EXPECTED_INTENT))('%s declares domain family and intent %s', (name, intent) => {
-    const mint = mintOf(registeredConfigs().get(name));
-    expect(mint).toBeDefined();
-    expect(mint.domain).toBe('family');
-    expect(mint.intent).toBe(intent);
-  });
-
-  it('every hint is shaped per the host contract', () => {
-    for (const [name, config] of registeredConfigs()) {
-      const mint = mintOf(config);
-      const shape = config.inputSchema?.shape ?? {};
-      expect(Object.keys(mint).filter((k) => !KEYS.includes(k)), name).toEqual([]);
-      expect(DOMAINS, name).toContain(mint.domain);
-      expect(INTENTS, name).toContain(mint.intent);
-      if ('canonical' in mint) {
-        expect(mint.canonical, name).toBe(true);
-        expect(config.annotations?.readOnlyHint, name).toBe(true);
-        expect(['whats-new', 'whats-due', 'whats-on'], name).toContain(mint.intent);
-      }
-      if ('subject' in mint) expect(shape, name).toHaveProperty(mint.subject as string);
-      if ('when' in mint) {
-        const when = mint.when as Record<string, string>;
-        expect(Object.keys(when).sort(), name).toEqual(['end', 'start']);
-        expect(shape, name).toHaveProperty(when.start);
-        expect(shape, name).toHaveProperty(when.end);
-      }
-      if ('aliases' in mint) {
-        const aliases = mint.aliases as string[];
-        expect(aliases.length, name).toBeLessThanOrEqual(8);
-        for (const a of aliases) {
-          expect(a.length, name).toBeLessThanOrEqual(40);
-          expect(a, name).toBe(a.toLowerCase());
-        }
-      }
-    }
+  it('declares the intent table, so a new tool cannot skip the decision', () => {
+    expect(sorted(mintHintReport(tools, { prefix: 'evite' }).byIntent)).toEqual(sorted(EXPECTED_BY_INTENT));
   });
 
   it('marks exactly one tool canonical: the events list, for whats-on (no subject, no range)', () => {
-    const canonical = [...registeredConfigs()]
-      .filter(([, c]) => mintOf(c).canonical === true)
-      .map(([n, c]) => [n, mintOf(c).intent]);
-    expect(canonical).toEqual([['evite_list_events', 'whats-on']]);
-    const mint = mintOf(registeredConfigs().get('evite_list_events'));
+    expect(mintHintReport(tools, { prefix: 'evite' }).canonical).toEqual(['evite_list_events']);
+    const mint = mintOf('evite_list_events');
     // Evite's list takes no date range and the MCP has no listable subjects
     // (children, properties): neither `when` nor `subject` is honest here.
     expect(mint).not.toHaveProperty('subject');
     expect(mint).not.toHaveProperty('when');
     expect(mint.aliases).toEqual(expect.arrayContaining(['party', 'evite']));
-  });
-});
-
-describe('_meta.mint on tools/list', () => {
-  it('reaches the wire for every tool except the healthcheck', async () => {
-    const client = { health: () => ({}) } as unknown as EviteClient;
-    const h = await createTestHarness((server) => {
-      registerHealthcheckTools(server, client);
-      for (const register of REGISTRARS) register(server, client);
-    });
-    const { tools } = await h.client.listTools();
-    await h.close();
-    const unhinted = tools.filter((t) => !(t._meta as Record<string, unknown> | undefined)?.mint).map((t) => t.name);
-    expect(unhinted).toEqual(['evite_healthcheck']);
-    const events = tools.find((t) => t.name === 'evite_list_events');
-    expect((events?._meta as Record<string, unknown>).mint).toMatchObject({ canonical: true, intent: 'whats-on' });
-    const view = (events?.inputSchema as { properties: Record<string, { enum?: string[] }> }).properties.view;
-    expect(view.enum).toContain('brief');
+    const view = (tools.find((t) => t.name === 'evite_list_events')?.inputSchema?.properties as Record<string, { enum?: string[] }>).view;
+    expect(view!.enum).toContain('brief');
   });
 });
 

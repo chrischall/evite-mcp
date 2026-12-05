@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.1](https://github.com/chrischall/evite-mcp/compare/v1.5.0...v1.5.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#231](https://github.com/chrischall/evite-mcp/issues/231)) ([d400f4d](https://github.com/chrischall/evite-mcp/commit/d400f4d73f39257bd5f8f9934cc25fdbd909ed3d))
+* **deps:** bump cross-spawn ([#230](https://github.com/chrischall/evite-mcp/issues/230)) ([ff7724e](https://github.com/chrischall/evite-mcp/commit/ff7724e52191810ac2f49e20f3d578484a9f1396))
+* **deps:** bump the production-dependencies group with 2 updates ([#224](https://github.com/chrischall/evite-mcp/issues/224)) ([6ab3b57](https://github.com/chrischall/evite-mcp/commit/6ab3b5728743fe67e7b4b5e959c4aec7fa0a1adf))
+
 ## [1.5.0](https://github.com/chrischall/evite-mcp/compare/v1.4.0...v1.5.0) (2026-11-07)
 
 

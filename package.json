@@ -1,8 +1,8 @@
 {
   "name": "evite-mcp",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "mcpName": "io.github.chrischall/evite-mcp",
-  "description": "Evite MCP server for Claude \u2014 list events, guest lists & RSVPs, RSVP, message guests, and create/edit events.",
+  "description": "Evite MCP server for Claude — list events, guest lists & RSVPs, RSVP, message guests, and create/edit events.",
   "author": "Claude Code (AI) <https://www.anthropic.com/claude>",
   "repository": {
     "type": "git",

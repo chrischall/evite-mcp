@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -6,7 +6,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { createTestHarness } from '@chrischall/mcp-utils/test';
 import type { EviteClient } from '../src/client.js';
 import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
-import { registerEventTools, briefLine } from '../src/tools/events.js';
+import { registerEventTools, eventBriefLine as briefLine } from '../src/tools/events.js';
 import { registerGuestTools } from '../src/tools/guests.js';
 import { registerMessageTools } from '../src/tools/messages.js';
 import { registerWriteTools } from '../src/tools/writes.js';
@@ -157,6 +157,11 @@ function envelope(result: { content: Array<{ type: string; text?: string }> }) {
 }
 
 describe('evite_list_events view: brief', () => {
+  // The date slot is the event's calendar date in the user's zone (the brief
+  // contract), so pin the zone.
+  beforeEach(() => vi.stubEnv('MCP_USER_TZ', 'America/New_York'));
+  afterEach(() => vi.unstubAllEnvs());
+
   it('answers one line per event inside the untrusted-data envelope', async () => {
     const listEvents = vi.fn(async () => eventsList);
     const h = await briefHarness(listEvents);
@@ -166,8 +171,8 @@ describe('evite_list_events view: brief', () => {
     expect(Object.keys(env).slice(0, 2)).toEqual(['untrusted_content', 'note']);
     expect(env.untrusted_content).toBe(true);
     expect(env.note).toMatch(/host/i);
-    expect(env.data[0]).toBe('Sample Host Event — 2026-05-29T15:30:00.000Z — past, hosting');
-    expect(env.data[1]).toBe('Sample Guest Event — 2026-05-15T18:00:00.000Z — past, rsvp maybe');
+    expect(env.data[0]).toBe('Sample Host Event — 2026-05-29 — past, hosting');
+    expect(env.data[1]).toBe('Sample Guest Event — 2026-05-15 — past, rsvp maybe');
     for (const line of env.data) expect(line.length).toBeLessThanOrEqual(120);
   });
 
@@ -216,10 +221,24 @@ describe('evite_list_events view: brief', () => {
 });
 
 describe('briefLine', () => {
+  beforeEach(() => vi.stubEnv('MCP_USER_TZ', 'America/New_York'));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('dates the line by the start\'s calendar day in the user\'s zone, never UTC by accident', () => {
+    // 01:00Z on Jun 2 is still the evening of Jun 1 in New York.
+    expect(briefLine({ title: 'Late party', start: '2026-06-02T01:00:00Z', status: 'upcoming', is_host: true })).toBe(
+      'Late party — 2026-06-01 — upcoming, hosting',
+    );
+  });
+
+  it('escapes a bare "--" title too, since the date tail would make it read as a note', () => {
+    expect(briefLine({ title: '--', start: '2026-06-01', is_host: true })).toBe('\\-- — 2026-06-01 — hosting');
+  });
+
   it('shortens a long title to keep the line within 120 characters', () => {
-    const line = briefLine({ title: 'x'.repeat(200), start: '2026-06-01T00:00:00Z', status: 'upcoming', is_host: true });
+    const line = briefLine({ title: 'x'.repeat(200), start: '2026-06-01T12:00:00Z', status: 'upcoming', is_host: true });
     expect(line.length).toBe(120);
-    expect(line.endsWith('… — 2026-06-01T00:00:00Z — upcoming, hosting')).toBe(true);
+    expect(line.endsWith('… — 2026-06-01 — upcoming, hosting')).toBe(true);
   });
 
   it('says "no date", "(untitled)" and "no reply" where the event says nothing', () => {

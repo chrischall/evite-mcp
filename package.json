@@ -2,7 +2,7 @@
   "name": "evite-mcp",
   "version": "1.5.0",
   "mcpName": "io.github.chrischall/evite-mcp",
-  "description": "Evite MCP server for Claude — list events, guest lists & RSVPs, RSVP, message guests, and create/edit events.",
+  "description": "Evite MCP server for Claude \u2014 list events, guest lists & RSVPs, RSVP, message guests, and create/edit events.",
   "author": "Claude Code (AI) <https://www.anthropic.com/claude>",
   "repository": {
     "type": "git",
@@ -32,15 +32,16 @@
   ],
   "scripts": {
     "build": "tsc && npm run bundle",
-    "bundle": "esbuild src/index.ts --bundle --alias:zod/v4=./node_modules/zod/v4/index.cjs --platform=node --format=esm --external:dotenv --banner:js='import { createRequire as __createRequire } from \"module\"; const require = __createRequire(import.meta.url);' --outfile=dist/bundle.js",
+    "bundle": "mcp-utils-bundle",
     "dev": "node --env-file=.env dist/index.js",
     "test": "npm run typecheck && vitest run",
     "test:coverage": "npm run typecheck && vitest run --coverage",
     "test:watch": "vitest",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "skills:check": "mcp-utils-skill-sections --check"
   },
   "dependencies": {
-    "@chrischall/mcp-utils": "^3.7.2",
+    "@chrischall/mcp-utils": "^3.13.0",
     "@fetchproxy/bootstrap": "^3.6.0",
     "@modelcontextprotocol/server": "^2.3.0",
     "zod": "^4.6.5"

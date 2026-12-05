@@ -4,6 +4,7 @@ import {
   CONFIRM_FLOW_SENTENCE,
   confirmTokenParam,
   confirmWrite,
+  messageOf,
   minifiedResult,
   toolAnnotations,
 } from '@chrischall/mcp-utils';
@@ -63,7 +64,7 @@ async function readThread(client: EviteClient, eventId: string): Promise<ThreadS
       ...(at ? { latest_post_at: at } : {}),
     };
   } catch (err) {
-    return { unavailable: `could not read the messages thread: ${err instanceof Error ? err.message : String(err)}` };
+    return { unavailable: `could not read the messages thread: ${messageOf(err)}` };
   }
 }
 

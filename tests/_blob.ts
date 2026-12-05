@@ -33,7 +33,7 @@ export function useFakeBlobStore(): FakeBlobStore {
     if (method === 'GET') {
       const obj = objects.get(key);
       if (!obj) return new Response('not found', { status: 404 });
-      return new Response(obj.bytes, { status: 200, headers: { 'content-type': obj.contentType } });
+      return new Response(new Uint8Array(obj.bytes), { status: 200, headers: { 'content-type': obj.contentType } });
     }
     if (method === 'DELETE') {
       if (deleteFails) return new Response('boom', { status: 500 });

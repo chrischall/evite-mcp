@@ -1,10 +1,12 @@
 import {
-  createFileStatePersistence,
+  createEnvSessionCache,
+  credentialBinding,
+  reportCacheWriteFailure as cacheWriteReporter,
   resolveStateFile,
   type PersistedCookieSession,
   type SyncStatePersistence,
 } from '@chrischall/mcp-utils/session';
-import { readEnvVar, parseBoolEnv } from '@chrischall/mcp-utils';
+import { readEnvVar } from '@chrischall/mcp-utils';
 import type { ResolvedSession } from './auth.js';
 
 /** Where the resolved session is cached between runs. */
@@ -51,9 +53,7 @@ function isStored(raw: unknown): raw is PersistedCookieSession<ResolvedSession> 
 function bindingFor(env: NodeJS.ProcessEnv | undefined): string | null {
   const email = readEnvVar('EVITE_EMAIL', { env });
   const password = readEnvVar('EVITE_PASSWORD', { env });
-  if (email && password) {
-    return ['password', email.trim().toLowerCase(), password].join('\u0000');
-  }
+  if (email && password) return credentialBinding('password', email, password);
   // Nothing else is worth caching, for two different reasons.
   //
   // A raw EVITE_SESSION_COOKIE is itself the credential — there is no resolve to
@@ -84,13 +84,11 @@ function bindingFor(env: NodeJS.ProcessEnv | undefined): string | null {
 export function createSessionCache(
   env: NodeJS.ProcessEnv = process.env,
 ): SyncStatePersistence<PersistedCookieSession<ResolvedSession>> | null {
-  if (!parseBoolEnv('EVITE_SESSION_CACHE', { env, default: true })) return null;
-  const boundTo = bindingFor(env);
-  if (boundTo === null) return null;
-
-  return createFileStatePersistence<PersistedCookieSession<ResolvedSession>>({
-    filePath: sessionCachePath(env),
-    boundTo,
+  return createEnvSessionCache<PersistedCookieSession<ResolvedSession>>({
+    env,
+    envPrefix: 'EVITE',
+    subdir: '.evite-mcp',
+    boundTo: bindingFor(env),
     validate: (raw) => (isStored(raw) ? raw : null),
   });
 }
@@ -99,14 +97,6 @@ export function createSessionCache(
  * Report a cache write that failed. Not fatal: the session is re-resolvable from
  * whatever tier produced it, so a lost write costs the next start a resolve
  * rather than access. Worth saying, though — a read-only data dir otherwise
- * looks exactly like a server that never caches.
- *
- * stderr only; stdout is the JSON-RPC channel.
+ * looks exactly like a server that never caches. stderr only.
  */
-export function reportCacheWriteFailure(err: unknown): void {
-  const detail = err instanceof Error ? err.message : String(err);
-  console.error(
-    `[evite-mcp] could not cache the session (${detail}); continuing without the ` +
-      'cache — every restart will resolve a new session until this is fixed.',
-  );
-}
+export const reportCacheWriteFailure = cacheWriteReporter('evite-mcp', { consequence: 'resolve a new session' });

@@ -426,13 +426,13 @@ describe('EviteClient — getHtml / write error paths', () => {
 
   it('surfaces a non-2xx write failure via the shared formatter', async () => {
     mockFetch({ status: 500, rawBody: 'server error' });
-    await expect(newClient().rsvp('EV', 'G', { response: 'yes' })).rejects.toThrow(/Evite error 500/);
+    await expect(newClient().rsvp('EV', 'G', { response: 'yes', numberOfAdults: 1, numberOfKids: 0 })).rejects.toThrow(/Evite error 500/);
   });
 
   it('tolerates an unreadable write error body', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       ({ status: 500, ok: false, text: async () => { throw new Error('broke'); } } as unknown as Response));
-    await expect(newClient().rsvp('E', 'G', { response: 'yes' })).rejects.toThrow(/Evite error 500/);
+    await expect(newClient().rsvp('E', 'G', { response: 'yes', numberOfAdults: 1, numberOfKids: 0 })).rejects.toThrow(/Evite error 500/);
   });
 });
 

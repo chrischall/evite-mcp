@@ -1,15 +1,5 @@
-import { defineConfig } from 'vitest/config';
+import { defineFleetConfig } from '@chrischall/mcp-utils/test/vitest';
 
-export default defineConfig({
-  test: {
-    // Forces the session cache off, pins its path into a temp dir, and fails the
-    // suite if anything reached the real ~/.evite-mcp — see tests/_setup.ts.
-    setupFiles: ['./tests/_setup.ts'],
-    coverage: {
-      provider: 'v8',
-      include: ['src/**/*.ts'],
-      exclude: ['src/index.ts'],
-      thresholds: { lines: 100, functions: 100, branches: 100, statements: 100 },
-    },
-  },
-});
+// tests/_setup.ts forces the session cache off, pins its path into a temp dir,
+// and fails the suite if anything reached the real ~/.evite-mcp.
+export default defineFleetConfig({ setupFiles: ['./tests/_setup.ts'], coverage100: true });

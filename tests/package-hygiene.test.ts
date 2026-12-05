@@ -2,7 +2,8 @@
 // every `npx` user and still earns dependabot release bumps; a manifest entry
 // that over-promises misleads the host's tool picker.
 import { describe, it, expect } from 'vitest';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { checkPackaging, checkReleaseFiles } from '@chrischall/mcp-utils/test';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,12 +30,13 @@ describe('package hygiene', () => {
     expect(hc?.description).not.toMatch(/reachab/i);
   });
 
-  // Claude Code reads a plugin's MCP config from `mcpServers`; an `mcp` key is
-  // ignored ("Unknown field 'mcp'") and only worked because ./.mcp.json is the default.
-  it('the plugin declares its MCP config under mcpServers, pointing at a real file', () => {
-    const plugin = readJson<Record<string, unknown>>('.claude-plugin/plugin.json');
-    expect(plugin).not.toHaveProperty('mcp');
-    expect(plugin.mcpServers).toBe('./.mcp.json');
-    expect(existsSync(join(ROOT, plugin.mcpServers as string))).toBe(true);
+  // package.json / plugin.json (mcpServers, never `mcp`) / .mcp.json / server.json
+  // (100-char description, schema date) / manifest.json (current mcpb schema).
+  it('meets the fleet packaging invariants', () => {
+    expect(checkPackaging({ root: ROOT })).toEqual([]);
+  });
+
+  it('registers every version-bearing file with release-please', () => {
+    expect(checkReleaseFiles({ root: ROOT, versionFiles: ['src/index.ts', 'src/auth.ts'] })).toEqual([]);
   });
 });

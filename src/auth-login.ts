@@ -29,7 +29,7 @@
 
 import {
   CookieJar,
-  detectEdgeBlock,
+  assertNotEdgeBlocked,
   EdgeBlockedError,
   McpToolError,
   RateLimitError,
@@ -121,8 +121,7 @@ async function throwIfEdgeBlocked(response: Response, method: string, path: stri
   } catch {
     // unreadable (or a minimal stub): judge on headers alone
   }
-  const edge = detectEdgeBlock({ body, headers: response.headers, status: response.status });
-  if (edge) throw new EdgeBlockedError(response.status, edge.vendor, { service: 'Evite', method, path });
+  assertNotEdgeBlocked({ body, headers: response.headers, status: response.status }, { service: 'Evite', method, path });
 }
 
 /** Seconds from a `Retry-After` header given as delta-seconds, when usable. */

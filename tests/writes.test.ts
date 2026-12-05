@@ -4,7 +4,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONFIRM_FLOW_SENTENCE } from '@chrischall/mcp-utils';
-import { createTestHarness, parseToolResult, type TestHarnessOptions } from '@chrischall/mcp-utils/test';
+import {
+  confirmPreview,
+  createTestHarness,
+  ELICIT_ACCEPT,
+  ELICIT_DECLINE,
+  parseToolResult,
+  restoreEnvAfterEach,
+  textOf,
+  type TestHarnessOptions,
+} from '@chrischall/mcp-utils/test';
 import type { EviteClient } from '../src/client.js';
 import { registerWriteTools } from '../src/tools/writes.js';
 import { PNG, uploadKey, useFakeBlobStore } from './_blob.js';
@@ -87,12 +96,7 @@ interface PhaseOne {
 
 /** Phase 1: no token — returns the preview and a confirmToken, writes nothing. */
 async function phaseOne(h: Harness, tool: string, args: Record<string, unknown>): Promise<PhaseOne> {
-  const res = await h.callTool(tool, args);
-  expect(res.isError).toBeFalsy();
-  const body = parseToolResult(res) as PhaseOne;
-  expect(body.status).toBe('confirmation-required');
-  expect(typeof body.confirmToken).toBe('string');
-  return body;
+  return (await confirmPreview(h, tool, args)) as unknown as PhaseOne;
 }
 
 /** Both phases: preview, then the same call with the returned token. */
@@ -109,7 +113,8 @@ function guardFetch() {
   });
 }
 
-const savedEnv = { ...process.env };
+// Every MCP_* / EVITE_* key a test sets (confirm mode, blob store, upload dir) is undone after it.
+restoreEnvAfterEach(/^(MCP_|EVITE_)/);
 beforeEach(() => {
   delete process.env.MCP_CONFIRM_MODE;
   delete process.env.MCP_CONFIRM_TTL_SECONDS;
@@ -117,8 +122,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
-  Object.assign(process.env, savedEnv);
 });
 
 describe('write tool registration', () => {
@@ -776,7 +779,7 @@ describe('evite_update_event', () => {
     const h = await harnessFor(client);
     const res = await h.callTool('evite_update_event', { event_id: 'EVENTID0' });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text as string).toMatch(/at least one field/);
+    expect(textOf(res)).toMatch(/at least one field/);
     expect(client.updateEvent).not.toHaveBeenCalled();
     await h.close();
   });
@@ -1001,7 +1004,7 @@ describe('confirmation token rules', () => {
 
   it('a client that accepts the elicitation prompt writes in one call', async () => {
     const client = fakeClient();
-    const elicitation = vi.fn(async () => ({ action: 'accept' as const, content: { confirmed: true } }));
+    const elicitation = vi.fn(ELICIT_ACCEPT.elicitation!);
     const h = await harnessFor(client, { elicitation });
     const res = await h.callTool('evite_send', { event_id: 'EVENTID0' });
     expect(res.isError).toBeFalsy();
@@ -1013,7 +1016,7 @@ describe('confirmation token rules', () => {
 
   it('a client that declines the elicitation prompt writes nothing', async () => {
     const client = fakeClient();
-    const h = await harnessFor(client, { elicitation: async () => ({ action: 'decline' as const }) });
+    const h = await harnessFor(client, ELICIT_DECLINE);
     await h.callTool('evite_send', { event_id: 'EVENTID0' });
     expect(client.sendInvitation).not.toHaveBeenCalled();
     await h.close();

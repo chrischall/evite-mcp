@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { toolAnnotations } from '@chrischall/mcp-utils';
-import { briefResponse, listEventsViewArg, viewArg, viewResponse } from '../view.js';
+import { asRecord, asString, briefDate, briefLine, toolAnnotations } from '@chrischall/mcp-utils';
+import { listEventsView, viewArg, viewResponse } from '../view.js';
 import type { EviteClient, EventStatus } from '../client.js';
 import { familyMeta } from './hints.js';
 
@@ -38,44 +38,27 @@ const listTemplatesArgs = z.object({
   free_only: z.boolean().default(false).describe('List only free (non-premium) templates.'),
 });
 
-const BRIEF_MAX = 120;
 /** The page a brief read asks for when the caller names none, so "-- more" can be said truthfully. */
 export const BRIEF_PAGE = 25;
-const BRIEF_WHO_WROTE = "Event titles are written by each event's host.";
-
-function str(v: unknown): string | undefined {
-  return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
-}
-
-/** The shortest a title is cut to before the status gives way too. */
-const TITLE_FLOOR = 24;
-
-const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, Math.max(n - 1, 0))}…` : s);
 
 /**
- * One event as one line, `title — <ISO start | no date> — <status>`, cut to
- * at most 120 characters as a WHOLE, title first: the title shortens until the
- * line fits, and only once it is at its floor does the status give way too. A
- * title starting with `-- ` or `\` is escaped with one leading `\`, so a
- * host-written title can never read as a note. Read only from fields the list
- * endpoint carries (`title`, `start`, `status`, `is_host`, `rsvp` — see
- * tests/fixtures/events-list.json). The status is Evite's own event status
- * plus your part in it: `hosting`, `rsvp <yes|no|maybe>`, or `no reply`.
+ * One event as one brief line (mcp-utils' `briefLine`: `title — <YYYY-MM-DD |
+ * no date> — <status>`, at most 120 characters, a note-like title escaped).
+ * Read only from fields the list endpoint carries (`title`, `start`, `status`,
+ * `is_host`, `rsvp` — see tests/fixtures/events-list.json). The status is
+ * Evite's own event status plus your part in it: `hosting`, `rsvp
+ * <yes|no|maybe>`, or `no reply`.
  */
-export function briefLine(event: unknown): string {
-  const ev = (event && typeof event === 'object' ? event : {}) as Record<string, unknown>;
-  const title = str(ev.title) ?? '(untitled)';
-  const start = str(ev.start) ?? 'no date';
-  const rsvp = str(ev.rsvp);
+export function eventBriefLine(event: unknown): string {
+  const ev = asRecord(event) ?? {};
+  const rsvp = asString(ev.rsvp, { trim: true });
   const role = ev.is_host === true ? 'hosting' : rsvp ? `rsvp ${rsvp}` : 'no reply';
-  const status = str(ev.status);
-  const escaped = title.startsWith('-- ') || title.startsWith('\\') ? `\\${title}` : title;
-  const tail = status ? `${status}, ${role}` : role;
-  const sep = ` — ${start} — `;
-  const room = BRIEF_MAX - sep.length;
-  if (escaped.length + tail.length <= room) return `${escaped}${sep}${tail}`;
-  const shown = cut(escaped, Math.max(room - tail.length, Math.min(escaped.length, TITLE_FLOOR)));
-  return `${shown}${sep}${cut(tail, room - shown.length)}`;
+  const status = asString(ev.status, { trim: true });
+  return briefLine({
+    title: asString(ev.title, { trim: true }),
+    date: briefDate(ev.start),
+    status: status ? `${status}, ${role}` : role,
+  });
 }
 
 export function registerEventTools(server: McpServer, client: EviteClient): void {
@@ -92,10 +75,10 @@ export function registerEventTools(server: McpServer, client: EviteClient): void
         canonical: true,
         aliases: ['party', 'parties', 'invitations', 'invites', 'evite', 'rsvps', 'birthday party'],
       }),
-      inputSchema: z.object({ ...listEventsArgs.shape, view: listEventsViewArg() }),
+      inputSchema: z.object({ ...listEventsArgs.shape, view: listEventsView.viewArg() }),
     },
     async (args) => {
-      const brief = args.view === 'brief';
+      const brief = listEventsView.isBrief(args.view);
       const numResults = args.numResults ?? (brief ? BRIEF_PAGE : undefined);
       const data = await client.listEvents({
         filterBy: args.filterBy,
@@ -104,14 +87,13 @@ export function registerEventTools(server: McpServer, client: EviteClient): void
         numResults,
         filter: args.filter,
       });
-      if (!brief) return viewResponse(args.view, data);
+      if (!brief) return listEventsView.viewResponse(args.view, data);
       const events = Array.isArray(data?.events) ? data.events : [];
-      const lines = events.map(briefLine);
-      if (lines.length === 0) lines.push('-- none');
       // Evite's totals overlap across statuses, so no honest M exists for
       // "-- N of M shown"; a full page is the signal that more may follow.
-      else if (numResults !== undefined && events.length >= numResults) lines.push('-- more');
-      return briefResponse(lines, BRIEF_WHO_WROTE);
+      return listEventsView.briefResult(events.map(eventBriefLine), {
+        more: numResults !== undefined && events.length >= numResults,
+      });
     },
   );
 

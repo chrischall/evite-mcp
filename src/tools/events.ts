@@ -1,11 +1,23 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { asRecord, asString, briefDate, briefLine, toolAnnotations } from '@chrischall/mcp-utils';
+import {
+  NO_DATE,
+  asRecord,
+  asString,
+  briefDate,
+  briefLine,
+  briefWindowParams,
+  inBriefWindow,
+  todayIso,
+  toolAnnotations,
+} from '@chrischall/mcp-utils';
 import { listEventsView, viewArg, viewResponse } from '../view.js';
-import type { EviteClient, EventStatus } from '../client.js';
+import type { EviteClient, EventStatus, ListEventsParams } from '../client.js';
 import { familyMeta } from './hints.js';
 
 const EVENT_STATUS = ['upcoming', 'draft', 'archived', 'past', 'canceled'] as const;
+
+const { start: rangeStart, end: rangeEnd } = briefWindowParams();
 
 const listEventsArgs = z.object({
   filterBy: z
@@ -17,11 +29,24 @@ const listEventsArgs = z.object({
     .optional()
     .describe(
       'Repeatable status filter (upcoming, draft, archived, past, canceled). ' +
-        'Default: upcoming + past; with view "brief", upcoming only.',
+        'Default: upcoming + past; with view "brief", upcoming only. With start/end: ' +
+        'upcoming + past, or upcoming only when start is after today.',
     ),
-  offset: z.number().int().nonnegative().optional().describe('Pagination offset.'),
-  numResults: z.number().int().positive().optional().describe('Page size.'),
+  offset: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe('Pagination offset. With start/end it counts the events in range.'),
+  numResults: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Page size. With start/end it counts the events in range.'),
   filter: z.string().optional().describe('Free-text search over event titles.'),
+  start: rangeStart.describe('First day to include (YYYY-MM-DD, inclusive), by the day each event starts in your time zone.'),
+  end: rangeEnd.describe('Last day to include (YYYY-MM-DD, inclusive), by the day each event starts in your time zone.'),
 });
 
 const eventIdArgs = z.object({
@@ -61,6 +86,49 @@ export function eventBriefLine(event: unknown): string {
   });
 }
 
+/** How a ranged read pages Evite: 50 at a time, at most 10 pages. */
+const RANGE_PAGE = 50;
+const RANGE_MAX_PAGES = 10;
+
+/**
+ * Every event that starts in an inclusive range of days. Evite's list endpoint
+ * has no date parameter and its order is not documented, so this reads the
+ * list to its end and filters on the same {@link briefDate} day the brief line
+ * prints. A short page is not taken as the last one (the page size may be
+ * capped upstream): only a page with no new event is. `complete` is false when
+ * the page limit stopped the read first.
+ */
+async function listEventsInRange(
+  client: EviteClient,
+  params: Pick<ListEventsParams, 'filterBy' | 'status' | 'filter'>,
+  range: { start?: string; end?: string },
+) {
+  const seen = new Set<unknown>();
+  const matched: unknown[] = [];
+  let totals: Record<string, number> | undefined;
+  let undated = 0;
+  let checked = 0;
+  for (let page = 0; page < RANGE_MAX_PAGES; page++) {
+    const data = await client.listEvents({ ...params, offset: checked, numResults: RANGE_PAGE });
+    totals ??= data.totals;
+    const events: unknown[] = Array.isArray(data.events) ? data.events : [];
+    const fresh = events.filter((event) => {
+      const id = asRecord(event)?.event_id ?? event;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (fresh.length === 0) return { matched, totals, undated, checked, complete: true };
+    for (const event of fresh) {
+      const date = briefDate(asRecord(event)?.start);
+      if (date === NO_DATE) undated++;
+      else if (inBriefWindow(date, range.start, range.end)) matched.push(event);
+    }
+    checked += events.length;
+  }
+  return { matched, totals, undated, checked, complete: false };
+}
+
 export function registerEventTools(server: McpServer, client: EviteClient): void {
   server.registerTool(
     'evite_list_events',
@@ -69,17 +137,55 @@ export function registerEventTools(server: McpServer, client: EviteClient): void
         'List your Evite events (GET /services/events/v1/). Returns events plus a totals breakdown. ' +
         'filterBy=others returns events where you are a guest. view "brief" answers one line per ' +
         `event (title — start — status), upcoming events only unless status is given, ${BRIEF_PAGE} per page ` +
-        'unless numResults is given.',
+        'unless numResults is given. start/end (YYYY-MM-DD, both inclusive) keep only events that start on ' +
+        'those days; events with no date are counted, not listed.',
       annotations: toolAnnotations({ title: 'List Evite events', openWorld: true }),
       _meta: familyMeta('whats-on', {
         canonical: true,
+        when: { start: 'start', end: 'end' },
         aliases: ['party', 'parties', 'invitations', 'invites', 'evite', 'rsvps', 'birthday party'],
       }),
-      inputSchema: z.object({ ...listEventsArgs.shape, view: listEventsView.viewArg() }),
+      inputSchema: z
+        .object({ ...listEventsArgs.shape, view: listEventsView.viewArg() })
+        .refine(({ start, end }) => !start || !end || start <= end, {
+          path: ['end'],
+          message: 'end must not be before start',
+        }),
     },
     async (args) => {
       const brief = listEventsView.isBrief(args.view);
       const numResults = args.numResults ?? (brief ? BRIEF_PAGE : undefined);
+      const { start, end } = args;
+      if (start || end) {
+        const { matched, totals, undated, checked, complete } = await listEventsInRange(
+          client,
+          {
+            filterBy: args.filterBy,
+            // Earlier today is already "past" to Evite, so only a range that
+            // starts after today can skip those.
+            status: args.status ?? (start && start > todayIso() ? ['upcoming'] : ['upcoming', 'past']),
+            filter: args.filter,
+          },
+          { start, end },
+        );
+        const from = args.offset ?? 0;
+        const events = matched.slice(from, numResults === undefined ? undefined : from + numResults);
+        if (!brief) {
+          return listEventsView.viewResponse(args.view, {
+            events,
+            totals,
+            range: { start, end, matched: matched.length, undated, complete },
+          });
+        }
+        const header: string[] = [];
+        if (undated === 1) header.push('1 event has no date, so it is not in this range');
+        if (undated > 1) header.push(`${undated} events have no date, so they are not in this range`);
+        if (!complete) header.push(`only the first ${checked} events were checked`);
+        return listEventsView.briefResult(events.map(eventBriefLine), {
+          header,
+          ...(complete ? { total: matched.length } : { more: true }),
+        });
+      }
       const data = await client.listEvents({
         filterBy: args.filterBy,
         status: (args.status ?? (brief ? ['upcoming'] : ['upcoming', 'past'])) as EventStatus[],

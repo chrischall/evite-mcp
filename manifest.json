@@ -114,7 +114,7 @@
   "tools": [
     {
       "name": "evite_list_events",
-      "description": "List your Evite events (host + guest) with a totals breakdown"
+      "description": "List your Evite events (host + guest) with a totals breakdown, optionally for a date range"
     },
     {
       "name": "evite_get_event",

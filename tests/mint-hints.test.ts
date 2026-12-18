@@ -2,7 +2,13 @@ import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from 'vite
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { createTestHarness, expectMintHintContract, mintHintReport, type ListedTool } from '@chrischall/mcp-utils/test';
+import {
+  createTestHarness,
+  expectCanonicalReadContract,
+  expectMintHintContract,
+  mintHintReport,
+  type ListedTool,
+} from '@chrischall/mcp-utils/test';
 import type { EviteClient } from '../src/client.js';
 import { registerEventTools, eventBriefLine as briefLine } from '../src/tools/events.js';
 import { servedTools } from './_tools.js';
@@ -53,16 +59,19 @@ describe('_meta.mint on tools/list', () => {
     expect(sorted(mintHintReport(tools, { prefix: 'evite' }).byIntent)).toEqual(sorted(EXPECTED_BY_INTENT));
   });
 
-  it('marks exactly one tool canonical: the events list, for whats-on (no subject, no range)', () => {
+  it('marks exactly one tool canonical: the events list, for whats-on, with its date range (no subject)', () => {
     expect(mintHintReport(tools, { prefix: 'evite' }).canonical).toEqual(['evite_list_events']);
     const mint = mintOf('evite_list_events');
-    // Evite's list takes no date range and the MCP has no listable subjects
-    // (children, properties): neither `when` nor `subject` is honest here.
+    // The MCP has no listable subjects (children, properties).
     expect(mint).not.toHaveProperty('subject');
-    expect(mint).not.toHaveProperty('when');
+    expect(mint.when).toEqual({ start: 'start', end: 'end' });
     expect(mint.aliases).toEqual(expect.arrayContaining(['party', 'evite']));
     const view = (tools.find((t) => t.name === 'evite_list_events')?.inputSchema?.properties as Record<string, { enum?: string[] }>).view;
     expect(view!.enum).toContain('brief');
+  });
+
+  it('records the range decision of every canonical read', () => {
+    expectCanonicalReadContract(tools, { evite_list_events: 'ranged' });
   });
 });
 
@@ -140,6 +149,145 @@ describe('evite_list_events view: brief', () => {
     await h.close();
     expect(env.data).toHaveLength(3);
     expect(env.data[2]).toBe('-- more');
+  });
+});
+
+describe('evite_list_events with a date range', () => {
+  beforeEach(() => {
+    vi.stubEnv('MCP_USER_TZ', 'America/New_York');
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-10T16:00:00Z') });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  const ev = (id: string, start?: string) => ({ event_id: id, title: `Event ${id}`, start, status: 'upcoming', is_host: true });
+  const line = (id: string, date: string) => `Event ${id} — ${date} — upcoming, hosting`;
+
+  /** An upstream that pages `events` by offset, giving at most `cap` per page. */
+  const paged = (events: unknown[], cap = 50) =>
+    vi.fn(async (p: { offset?: number; numResults?: number; status: string[] }) => ({
+      events: events.slice(p.offset ?? 0, (p.offset ?? 0) + Math.min(p.numResults ?? cap, cap)),
+      totals: { all: events.length },
+    }));
+
+  async function call(listEvents: ReturnType<typeof paged>, args: Record<string, unknown>) {
+    const h = await briefHarness(listEvents);
+    const result = await h.callTool('evite_list_events', args);
+    await h.close();
+    return result as { isError?: boolean; content: Array<{ type: string; text?: string }> };
+  }
+
+  it('keeps both inclusive ends and leaves the days outside out, by the date the line prints', async () => {
+    const list = paged([
+      ev('before', '2026-06-12T03:59:00Z'), // 11:59 pm on the 11th in New York
+      ev('first', '2026-06-12T04:00:00Z'), // midnight on the 12th
+      ev('last', '2026-06-15T03:59:00Z'), // 11:59 pm on the 14th
+      ev('after', '2026-06-15T04:00:00Z'), // midnight on the 15th
+    ]);
+    const env = envelope(await call(list, { view: 'brief', start: '2026-06-12', end: '2026-06-14' }));
+    expect(env.data).toEqual([line('first', '2026-06-12'), line('last', '2026-06-14')]);
+  });
+
+  it('leaves an omitted end open', async () => {
+    const events = [ev('a', '2026-06-12'), ev('b', '2026-06-13'), ev('c', '2026-06-14')];
+    expect(envelope(await call(paged(events), { view: 'brief', start: '2026-06-13' })).data).toEqual([
+      line('b', '2026-06-13'),
+      line('c', '2026-06-14'),
+    ]);
+    expect(envelope(await call(paged(events), { view: 'brief', end: '2026-06-13' })).data).toEqual([
+      line('a', '2026-06-12'),
+      line('b', '2026-06-13'),
+    ]);
+  });
+
+  it('counts undated events in one note, even when nothing is in range', async () => {
+    const one = envelope(await call(paged([ev('x')]), { view: 'brief', start: '2026-06-12', end: '2026-06-14' }));
+    expect(one.data).toEqual(['-- 1 event has no date, so it is not in this range', '-- none']);
+    const two = envelope(
+      await call(paged([ev('x'), ev('y', ''), ev('a', '2026-06-12')]), { view: 'brief', start: '2026-06-12', end: '2026-06-14' }),
+    );
+    expect(two.data).toEqual(['-- 2 events have no date, so they are not in this range', line('a', '2026-06-12')]);
+  });
+
+  it('reads every page, even when the upstream gives short ones, and never sends the range to Evite', async () => {
+    const events = Array.from({ length: 7 }, (_, i) => ev(String(i), i === 6 ? '2026-06-12' : '2026-07-01'));
+    const list = paged(events, 3);
+    const env = envelope(await call(list, { view: 'brief', start: '2026-06-12', end: '2026-06-12', filterBy: 'host', filter: 'Event' }));
+    expect(env.data).toEqual([line('6', '2026-06-12')]);
+    expect(list.mock.calls.map(([p]) => p.offset)).toEqual([0, 3, 6, 7]);
+    for (const [p] of list.mock.calls) {
+      expect(p).toMatchObject({ filterBy: 'host', filter: 'Event' });
+      expect(p).not.toHaveProperty('start');
+      expect(p).not.toHaveProperty('end');
+    }
+  });
+
+  it('stops when a page repeats, and does not list an event twice', async () => {
+    const list = vi.fn(async () => ({ events: [ev('a', '2026-06-12')], totals: {} }));
+    const env = envelope(await call(list as never, { view: 'brief', start: '2026-06-12' }));
+    expect(env.data).toEqual([line('a', '2026-06-12')]);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('says so when it gives up before the end of the list', async () => {
+    const endless = paged(Array.from({ length: 2000 }, (_, i) => ev(String(i), i === 0 ? '2026-06-12' : '2026-07-01')));
+    const env = envelope(await call(endless, { view: 'brief', start: '2026-06-12', end: '2026-06-12' }));
+    expect(env.data).toEqual(['-- only the first 500 events were checked', line('0', '2026-06-12'), '-- more']);
+    expect(endless).toHaveBeenCalledTimes(10);
+  });
+
+  it('pages the events in range, with "-- N of M shown"', async () => {
+    const events = Array.from({ length: 30 }, (_, i) => ev(String(i), '2026-06-12'));
+    const args = { view: 'brief', start: '2026-06-12', end: '2026-06-12' };
+    const first = envelope(await call(paged(events), args)).data;
+    expect(first).toHaveLength(26);
+    expect(first[25]).toBe('-- 25 of 30 shown');
+    const next = envelope(await call(paged(events), { ...args, offset: 25, numResults: 2 })).data;
+    expect(next).toEqual([line('25', '2026-06-12'), line('26', '2026-06-12'), '-- 2 of 30 shown']);
+  });
+
+  it('includes past events unless the range starts after today; an explicit status wins', async () => {
+    const statusFor = async (args: Record<string, unknown>) => {
+      const list = paged([]);
+      await call(list, { view: 'brief', ...args });
+      return list.mock.calls[0]![0].status;
+    };
+    expect(await statusFor({ start: '2026-06-10', end: '2026-06-10' })).toEqual(['upcoming', 'past']);
+    expect(await statusFor({ end: '2026-06-20' })).toEqual(['upcoming', 'past']);
+    expect(await statusFor({ start: '2026-06-11', end: '2026-06-20' })).toEqual(['upcoming']);
+    expect(await statusFor({ start: '2026-06-01', status: ['canceled'] })).toEqual(['canceled']);
+  });
+
+  it('applies the range on the other rungs too, and reports it', async () => {
+    const events = [ev('a', '2026-06-12'), ev('b', '2026-06-20'), ev('c')];
+    const res = await call(paged(events), { view: 'full', start: '2026-06-12', end: '2026-06-14' });
+    expect(JSON.parse(res.content[0]!.text!)).toEqual({
+      events: [events[0]],
+      totals: { all: 3 },
+      range: { start: '2026-06-12', end: '2026-06-14', matched: 1, undated: 1, complete: true },
+    });
+  });
+
+  it('keeps events that carry no id, each on its own', async () => {
+    const noId = () => ({ title: 'Picnic', start: '2026-06-12', status: 'upcoming', is_host: true });
+    const env = envelope(await call(paged([noId(), noId()]), { view: 'brief', start: '2026-06-12' }));
+    expect(env.data).toEqual(Array(2).fill('Picnic — 2026-06-12 — upcoming, hosting'));
+  });
+
+  it('reads a payload with no events array as none', async () => {
+    const env = envelope(await call(vi.fn(async () => ({ totals: {} })) as never, { view: 'brief', start: '2026-06-12' }));
+    expect(env.data).toEqual(['-- none']);
+  });
+
+  it('refuses a malformed day and a range that ends before it starts, before any request', async () => {
+    const list = paged([]);
+    expect((await call(list, { start: 'June 12' })).isError).toBe(true);
+    const inverted = await call(list, { start: '2026-06-14', end: '2026-06-12' });
+    expect(inverted.isError).toBe(true);
+    expect(inverted.content[0]!.text).toContain('end must not be before start');
+    expect(list).not.toHaveBeenCalled();
   });
 });
 

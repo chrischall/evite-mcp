@@ -59,7 +59,7 @@ src/
                     tool but the healthcheck carries.
 ```
 
-Context groups: `evite_list_events` is the one canonical read (`whats-on`); its `view: "brief"` answers one line per event inside the untrusted-data envelope (mcp-utils' `briefLine` / `briefResult` through `src/view.ts`'s `listEventsView` kit; the date slot is the start's calendar date in the user's zone), upcoming only and 25 per page unless the caller says otherwise. `tests/mint-hints.test.ts` holds the intent table every tool must match.
+Context groups: `evite_list_events` is the one canonical read (`whats-on`); its `view: "brief"` answers one line per event inside the untrusted-data envelope (mcp-utils' `briefLine` / `briefResult` through `src/view.ts`'s `listEventsView` kit; the date slot is the start's calendar date in the user's zone), upcoming only and 25 per page unless the caller says otherwise. It is a RANGED read (`when: {start, end}`): Evite's list has no date parameter, so `listEventsInRange` reads up to 500 events (10 pages of 50) and filters on the same day the line prints; `start`/`end` never go upstream, undated events become one note, and a call with no dates takes the old path unchanged. `tests/mint-hints.test.ts` holds the intent table every tool must match, and the ranged/standing decision of every canonical read.
 
 Wiring: `index.ts` passes the `registerXxxTools` functions to `runMcp({ tools: [...] })`; each registers its tools against the shared `EviteClient`.
 

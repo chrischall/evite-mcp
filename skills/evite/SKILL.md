@@ -98,6 +98,7 @@ Evite is a member of the **family** group (mcp-host context groups): 20 of 21 to
 <!-- /fleet:context-groups -->
 
 - **Brief view:** with `view: "brief"`, `evite_list_events` returns one line per upcoming event — `title — <YYYY-MM-DD or "no date"> — <status>`, where the status is Evite's event status plus your part in it (`hosting`, `rsvp yes|no|maybe`, `no reply`). `-- more` means the page came back full (Evite's totals overlap across statuses, so no "N of M" is given).
-- **No subject and no range:** Evite has no listable subjects (children, properties) and its event list takes no date range, so the canonical read declares neither.
+- **Date range:** `start` and `end` (`YYYY-MM-DD`, both inclusive, either may be left out) keep only the events that start on those days in your time zone, on every `view`. Evite has no date filter, so the tool reads the whole list (up to 500 events) and filters it. A range includes events already over unless it starts after today. `offset`/`numResults` then page the events in range, and a brief answer says `-- N of M shown`. Events with no date are counted in one `--` note, never listed. With no dates nothing changes.
+- **No subject:** Evite has no listable subjects (children, properties), so the canonical read declares none.
 - **Compound ask:** "what's on this weekend — any parties, and anything due at school?" — the family group answers the party half from `evite_list_events`, and the school group the rest.
 - **Browser bridge:** when the session comes from the fetchproxy tier (a signed-in evite.com tab) rather than email/password, the group answers "needs your browser open" while that browser is not connected.

@@ -14,7 +14,7 @@ Six read tools (all read-only), thirteen confirmed write tools, `evite_upload_sl
 
 | Tool | Endpoint | Returns |
 | --- | --- | --- |
-| `evite_list_events` | `GET /services/events/v1/` | your events + a totals breakdown (`filterBy` = all/host/others, repeatable `status`, `offset`/`numResults` paging) |
+| `evite_list_events` | `GET /services/events/v1/` | your events + a totals breakdown (`filterBy` = all/host/others, repeatable `status`, `offset`/`numResults` paging, `start`/`end` = inclusive `YYYY-MM-DD` days the event starts on) |
 | `evite_get_event` | `GET /services/event/v1/{id}` | single-event detail (event, settings, location) |
 | `evite_list_guests` | `GET /services/event/v1/{id}/guests/` | the guest list + RSVP responses (delivery status, views, short links) |
 | `evite_rsvp_summary` | (derived from guests) | just the RSVP summary (yes/no/maybe/noReply + head counts) |

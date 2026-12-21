@@ -520,10 +520,11 @@ export class EviteClient {
     /* v8 ignore next -- a 403 always follows a resolved session; defensive */
     if (!session) return 'expired';
     try {
-      const probe = await eviteFetch(`${BASE_URL}${SESSION_PROBE_PATH}`, {
-        method: 'GET',
-        headers: { cookie: session.cookieHeader, accept: 'application/json' },
-      });
+      const probe = await eviteFetch(
+        `${BASE_URL}${SESSION_PROBE_PATH}`,
+        { method: 'GET', headers: { cookie: session.cookieHeader, accept: 'application/json' } },
+        { rateLimit: 'retry' },
+      );
       return probe.status === 401 || probe.status === 403 ? 'expired' : 'forbidden';
     } catch {
       return 'expired';
@@ -586,10 +587,11 @@ export class EviteClient {
     const url = `${BASE_URL}${path}${qs}`;
 
     const response = await this.sessions.withSession((session) =>
-      eviteFetch(url, {
-        method: 'GET',
-        headers: { cookie: session.cookieHeader, accept: 'application/json' },
-      }),
+      eviteFetch(
+        url,
+        { method: 'GET', headers: { cookie: session.cookieHeader, accept: 'application/json' } },
+        { rateLimit: 'retry' },
+      ),
     );
 
     await this.throwIfAuthFailure(response, 'GET', path);
@@ -626,10 +628,11 @@ export class EviteClient {
   /** Authenticated GET returning the raw response text (for the SSR gallery pages). */
   private async getHtml(path: string): Promise<string> {
     const response = await this.sessions.withSession((session) =>
-      eviteFetch(`${BASE_URL}${path}`, {
-        method: 'GET',
-        headers: { cookie: session.cookieHeader, accept: 'text/html' },
-      }),
+      eviteFetch(
+        `${BASE_URL}${path}`,
+        { method: 'GET', headers: { cookie: session.cookieHeader, accept: 'text/html' } },
+        { rateLimit: 'retry' },
+      ),
     );
 
     await this.throwIfAuthFailure(response, 'GET', path);
@@ -736,7 +739,7 @@ export class EviteClient {
       if (session.csrfToken) headers[CSRF_HEADER] = session.csrfToken;
       // A write that gets no answer may still have landed: eviteFetch reports
       // it as WriteOutcomeUnknownError, never a retry-me TypeError (#1188).
-      return eviteFetch(url, { method, headers, body: payload }, { write: true });
+      return eviteFetch(url, { method, headers, body: payload }, { write: true, rateLimit: 'fail' });
     };
 
     // ── Two-tier 401/403 recovery, capped at ONE recovery total (never both,
@@ -856,7 +859,7 @@ export class EviteClient {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ token: customToken, returnSecureToken: true }),
       },
-      { service: 'Firebase sign-in' },
+      { service: 'Firebase sign-in', rateLimit: 'fail' },
     );
     // Read the body once and parse defensively: Identity Toolkit answers JSON on
     // both success and error, but a proxy/edge failure can return HTML.
@@ -949,7 +952,7 @@ export class EviteClient {
           message: input.message,
         }),
       },
-      { write: true, service: 'Evite chat' },
+      { write: true, service: 'Evite chat', rateLimit: 'fail' },
     );
     // Single body read: RTDB returns `{"name":"<pushId>"}` on success and a JSON
     // (or occasionally plain-text) error otherwise.
@@ -1084,7 +1087,7 @@ export class EviteClient {
     const gcs = await eviteFetch(
       ticket.upload_url,
       { method: 'POST', body: form, redirect: 'manual' },
-      { service: 'Google Cloud Storage', timeoutMs: UPLOAD_TIMEOUT_MS },
+      { service: 'Google Cloud Storage', timeoutMs: UPLOAD_TIMEOUT_MS, rateLimit: 'fail' },
     );
     // Success is a 303 redirect (to success_action_redirect); accept 2xx too.
     if (gcs.status !== 303 && !gcs.ok) {
@@ -1371,7 +1374,7 @@ export class EviteClient {
       };
       if (session.csrfToken) headers[CSRF_HEADER] = session.csrfToken;
       // A GET that CREATES a draft: a dropped connection leaves its outcome unknown.
-      return eviteFetch(url, { method: 'GET', headers, redirect: 'manual' }, { write: true });
+      return eviteFetch(url, { method: 'GET', headers, redirect: 'manual' }, { write: true, rateLimit: 'fail' });
     });
     if (isLoginRedirect(response)) {
       throw new SessionNotAuthenticatedError('Evite', 'https://www.evite.com');

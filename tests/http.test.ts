@@ -1,6 +1,12 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { McpToolError, WriteOutcomeUnknownError, withCallSignal } from '@chrischall/mcp-utils';
-import { eviteFetch, REQUEST_TIMEOUT_MS, WRITE_OUTCOME_HINT } from '../src/http.js';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { McpToolError, RateLimitError, WriteOutcomeUnknownError, withCallSignal } from '@chrischall/mcp-utils';
+import {
+  configurePacing,
+  eviteFetch,
+  MIN_REQUEST_INTERVAL_MS,
+  REQUEST_TIMEOUT_MS,
+  WRITE_OUTCOME_HINT,
+} from '../src/http.js';
 
 /** A fetch that never answers until its signal aborts — a stalled upstream. */
 function hangUntilAborted(_url: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -121,5 +127,133 @@ describe('eviteFetch (fleet-audit #1188)', () => {
     const res = await eviteFetch('https://www.evite.com/x', { method: 'GET' }, { fetchImpl: impl as typeof fetch });
     expect(await res.text()).toBe('injected');
     expect(impl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('eviteFetch request pacing', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    configurePacing({ minIntervalMs: 0 });
+  });
+
+  it('starts requests at least 250 ms apart by default', async () => {
+    vi.useFakeTimers();
+    configurePacing({ minIntervalMs: MIN_REQUEST_INTERVAL_MS });
+    expect(MIN_REQUEST_INTERVAL_MS).toBe(250);
+    const starts: number[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      starts.push(Date.now());
+      return new Response('ok');
+    });
+    const all = Promise.all([
+      eviteFetch('https://www.evite.com/a', { method: 'GET' }),
+      eviteFetch('https://www.evite.com/b', { method: 'GET' }, { rateLimit: 'retry' }),
+      eviteFetch('https://www.evite.com/c', { method: 'POST', body: '{}' }, { cancellable: false }),
+    ]);
+    await vi.runAllTimersAsync();
+    await all;
+    expect(starts).toHaveLength(3);
+    expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(250);
+    expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(250);
+  });
+
+  it('a non-cancellable request (the shared login) keeps its place when the caller cancels', async () => {
+    vi.useFakeTimers();
+    configurePacing({ minIntervalMs: 250 });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('ok'));
+    const call = new AbortController();
+    const first = eviteFetch('https://www.evite.com/a', { method: 'GET' });
+    const queued = withCallSignal(call.signal, () =>
+      eviteFetch('https://www.evite.com/login', { method: 'POST', body: '{}' }, { cancellable: false }),
+    );
+    call.abort(new Error('caller went away'));
+    await vi.runAllTimersAsync();
+    await first;
+    expect((await queued).status).toBe(200);
+  });
+});
+
+describe('eviteFetch rate-limit back-off (rateLimit)', () => {
+  const tooMany = (retryAfter?: string) =>
+    new Response('slow down', { status: 429, headers: retryAfter === undefined ? {} : { 'retry-after': retryAfter } });
+  let sleeps: number[];
+  beforeEach(() => {
+    sleeps = [];
+    configurePacing({ minIntervalMs: 0, sleep: async (ms) => void sleeps.push(ms) });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    configurePacing({ minIntervalMs: 0 });
+  });
+
+  it('waits out Retry-After on a 429 and then succeeds', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(tooMany('3')).mockResolvedValueOnce(new Response('ok'));
+    const res = await eviteFetch('https://www.evite.com/x', { method: 'GET' }, { rateLimit: 'retry' });
+    expect(res.status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(sleeps).toEqual([3000]);
+  });
+
+  it('uses a short default wait when the 429 names none', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(tooMany()).mockResolvedValueOnce(new Response('ok'));
+    await eviteFetch('https://www.evite.com/x', { method: 'GET' }, { rateLimit: 'retry' });
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it('gives up after two retries with a rate-limit error', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => tooMany('1'));
+    const err = await eviteFetch('https://www.evite.com/x', { method: 'GET' }, { rateLimit: 'retry' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAfterSeconds).toBe(1);
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(sleeps).toEqual([1000, 1000]);
+  });
+
+  it('does not wait at all when Retry-After is longer than a call can afford', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => tooMany('120'));
+    const err = await eviteFetch('https://www.evite.com/x', { method: 'GET' }, { rateLimit: 'retry' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAfterSeconds).toBe(120);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it.each([401, 403])('never retries a %i', async (status) => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('no', { status }));
+    const res = await eviteFetch('https://www.evite.com/x', { method: 'GET' }, { rateLimit: 'retry' });
+    expect(res.status).toBe(status);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it.each([
+    ['rateLimit: fail', { rateLimit: 'fail' as const }],
+    ['a write, even asking to retry', { write: true, rateLimit: 'retry' as const }],
+  ])('never re-sends a write refused with a 429 (%s)', async (_name, opts) => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => tooMany('1'));
+    const err = await eviteFetch('https://www.evite.com/x', { method: 'POST', body: '{}' }, opts).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAfterSeconds).toBe(1);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('without the option a 429 comes straight back (the login path)', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(tooMany('1'));
+    const res = await eviteFetch('https://www.evite.com/ajax_login', { method: 'POST', body: '{}' }, { cancellable: false });
+    expect(res.status).toBe(429);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('really waits when no sleep is configured', async () => {
+    vi.useFakeTimers();
+    configurePacing({ minIntervalMs: 0 });
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(tooMany('2')).mockResolvedValueOnce(new Response('ok'));
+    const run = eviteFetch('https://www.evite.com/x', { method: 'GET' }, { rateLimit: 'retry' });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(spy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await run).status).toBe(200);
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -10,6 +10,7 @@ import {
   SessionNotAuthenticatedError,
 } from '@chrischall/mcp-utils';
 import { InvalidCredentialsError } from '../src/auth-login.js';
+import { configurePacing } from '../src/http.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const loadFixture = (name: string): { response: unknown } =>
@@ -596,5 +597,39 @@ describe('EviteClient — login failure handling', () => {
       .mockRejectedValueOnce(new Error('bridge offline'));
     const client = new EviteClient({ resolveSession: resolver });
     await expect(client.getEvent('X')).rejects.toBeInstanceOf(SessionNotAuthenticatedError);
+  });
+});
+
+describe('EviteClient — rate-limit back-off on the data path', () => {
+  let sleeps: number[];
+  beforeEach(() => {
+    sleeps = [];
+    configurePacing({ minIntervalMs: 0, sleep: async (ms) => void sleeps.push(ms) });
+  });
+  afterEach(() => configurePacing({ minIntervalMs: 0 }));
+
+  const tooMany = () => new Response('slow down', { status: 429, headers: { 'retry-after': '2' } });
+
+  it('a read waits out a 429 and then succeeds', async () => {
+    const spy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(tooMany())
+      .mockResolvedValueOnce(new Response(JSON.stringify(eventDetail)));
+    await expect(newClient().getEvent('E1')).resolves.toEqual(eventDetail);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it('a write the service refused with a 429 is never re-sent', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => tooMany());
+    await expect(newClient().cancelEvent('E1')).rejects.toBeInstanceOf(RateLimitError);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('a read still rate limited after two retries reports RateLimitError', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => tooMany());
+    await expect(newClient().getEvent('E1')).rejects.toBeInstanceOf(RateLimitError);
+    expect(spy).toHaveBeenCalledTimes(3);
   });
 });

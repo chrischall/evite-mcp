@@ -17,3 +17,9 @@ const { realHome } = isolateStateDir({
   env: { EVITE_SESSION_CACHE: 'false', EVITE_SESSION_FILE: (dir) => `${dir}/session.json` },
 });
 installHomeLeakGuard({ home: realHome, stateDirs: ['.evite-mcp'], removeCreated: true });
+
+// Requests are scripted in every suite, so the 250 ms spacing between them is
+// switched off here; tests/http.test.ts turns it back on to pin it.
+import { configurePacing } from '../src/http.js';
+
+configurePacing({ minIntervalMs: 0 });

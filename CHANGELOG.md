@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.1](https://github.com/chrischall/evite-mcp/compare/v1.6.0...v1.6.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **client:** pace requests and back off when the service is rate limiting ([#238](https://github.com/chrischall/evite-mcp/issues/238)) ([28fe6be](https://github.com/chrischall/evite-mcp/commit/28fe6be7165afe33e64ae21730949df4671cf366))
+* **deps:** bump @modelcontextprotocol/server from 2.5.0 to 2.6.0 in the production-dependencies group ([#236](https://github.com/chrischall/evite-mcp/issues/236)) ([3ec8271](https://github.com/chrischall/evite-mcp/commit/3ec82715c1b67e03406f6dc37257ede9b562b852))
+
 ## [1.6.0](https://github.com/chrischall/evite-mcp/compare/v1.5.0...v1.6.0) (2026-12-18)
 
 

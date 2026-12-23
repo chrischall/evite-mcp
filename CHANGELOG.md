@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2](https://github.com/chrischall/evite-mcp/compare/v1.6.1...v1.6.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** bump @chrischall/mcp-utils to 3.17.1 ([#240](https://github.com/chrischall/evite-mcp/issues/240)) ([c508fe4](https://github.com/chrischall/evite-mcp/commit/c508fe442a400df82de39de068bd41730e9c12e6))
+
 ## [1.6.1](https://github.com/chrischall/evite-mcp/compare/v1.6.0...v1.6.1) (2026-12-21)
 
 

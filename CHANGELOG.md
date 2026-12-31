@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.3](https://github.com/chrischall/evite-mcp/compare/v1.6.2...v1.6.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump @chrischall/mcp-utils to 3.17.2 and fetchproxy to 3.10.1 ([#244](https://github.com/chrischall/evite-mcp/issues/244)) ([da868c0](https://github.com/chrischall/evite-mcp/commit/da868c09ce1eb30bafe1180806bd5d1083625206))
+* **deps:** bump @fetchproxy/bootstrap from 3.9.0 to 3.10.0 in the production-dependencies group ([#242](https://github.com/chrischall/evite-mcp/issues/242)) ([ef98437](https://github.com/chrischall/evite-mcp/commit/ef984373f1c2df78732fcdf178d10d0afcdcb0e4))
+
 ## [1.6.2](https://github.com/chrischall/evite-mcp/compare/v1.6.1...v1.6.2) (2026-12-23)
 
 
